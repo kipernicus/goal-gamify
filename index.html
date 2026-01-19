@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Goal Gamify</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/@alpinejs/persist@3.x.x/dist/cdn.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body x-data="app" x-cloak>
+
+    <!-- Loading State -->
+    <div x-show="loading" class="loading-screen">
+        <div class="spinner"></div>
+        <p>Loading...</p>
+    </div>
+
+    <!-- Auth Screen -->
+    <div x-show="!loading && !user" class="screen auth-screen">
+        <div class="auth-container">
+            <h1>Goal Gamify</h1>
+            <p class="tagline">Turn your goals into a game</p>
+
+            <form @submit.prevent="handleAuth" class="auth-form">
+                <div class="form-group">
+                    <label for="email">Email</label>
+                    <input type="email" id="email" x-model="authForm.email" required>
+                </div>
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" x-model="authForm.password" required minlength="6">
+                </div>
+                <div x-show="authError" class="error-message" x-text="authError"></div>
+                <button type="submit" class="btn btn-primary btn-full" :disabled="authLoading">
+                    <span x-show="!authLoading" x-text="isSignUp ? 'Sign Up' : 'Sign In'"></span>
+                    <span x-show="authLoading">Loading...</span>
+                </button>
+            </form>
+
+            <p class="auth-toggle">
+                <span x-show="!isSignUp">Don't have an account?</span>
+                <span x-show="isSignUp">Already have an account?</span>
+                <a href="#" @click.prevent="isSignUp = !isSignUp" x-text="isSignUp ? 'Sign In' : 'Sign Up'"></a>
+            </p>
+        </div>
+    </div>
+
+    <!-- Main App (Authenticated) -->
+    <div x-show="!loading && user" class="app-container">
+
+        <!-- Header -->
+        <header class="app-header">
+            <h1 @click="goHome()" style="cursor: pointer;">Goal Gamify</h1>
+            <button @click="signOut" class="btn btn-small btn-secondary">Sign Out</button>
+        </header>
+
+        <!-- Home Screen: Goal Sets List -->
+        <div x-show="currentScreen === 'home'" class="screen">
+            <div class="screen-header">
+                <h2>Your Goal Sets</h2>
+                <button @click="startNewGoalSet()" class="btn btn-primary">+ New Goal Set</button>
+            </div>
+
+            <div x-show="goalSets.length === 0" class="empty-state">
+                <p>You don't have any goal sets yet.</p>
+                <p>Create one to get started!</p>
+            </div>
+
+            <div class="goal-sets-list">
+                <template x-for="gs in goalSets" :key="gs.id">
+                    <div class="goal-set-card" @click="openGoalSet(gs)">
+                        <h3 x-text="gs.name"></h3>
+                        <p class="points-display">
+                            <span class="points-value" x-text="gs.balance"></span> points
+                        </p>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- New Goal Set Wizard -->
+        <div x-show="currentScreen === 'wizard'" class="screen">
+            <div class="screen-header">
+                <button @click="goHome()" class="btn btn-secondary">&larr; Cancel</button>
+                <h2>New Goal Set</h2>
+                <div></div>
+            </div>
+
+            <!-- Step Indicator -->
+            <div class="wizard-steps">
+                <div class="step" :class="{ active: wizardStep === 1, completed: wizardStep > 1 }">1. Name</div>
+                <div class="step" :class="{ active: wizardStep === 2, completed: wizardStep > 2 }">2. Items</div>
+                <div class="step" :class="{ active: wizardStep === 3, completed: wizardStep > 3 }">3. Rewards</div>
+                <div class="step" :class="{ active: wizardStep === 4 }">4. Confirm</div>
+            </div>
+
+            <!-- Step 1: Name -->
+            <div x-show="wizardStep === 1" class="wizard-content">
+                <h3>Name your goal set</h3>
+                <div class="form-group">
+                    <label for="goalSetName">Goal Set Name</label>
+                    <input type="text" id="goalSetName" x-model="newGoalSet.name" placeholder="e.g., Fitness Goals, Learning Goals" required>
+                </div>
+                <div class="wizard-nav">
+                    <div></div>
+                    <button @click="wizardStep = 2" class="btn btn-primary" :disabled="!newGoalSet.name.trim()">Next &rarr;</button>
+                </div>
+            </div>
+
+            <!-- Step 2: Items -->
+            <div x-show="wizardStep === 2" class="wizard-content">
+                <h3>Add items you can accomplish</h3>
+
+                <div class="add-item-form">
+                    <div class="form-row">
+                        <input type="text" x-model="newItem.name" placeholder="Item name" class="flex-grow">
+                        <input type="number" x-model="newItem.points" placeholder="Points" min="1" class="points-input">
+                    </div>
+                    <div class="form-row">
+                        <label class="checkbox-label">
+                            <input type="checkbox" x-model="newItem.repeatable">
+                            Repeatable
+                        </label>
+                        <button @click="addItemToWizard()" class="btn btn-primary" :disabled="!newItem.name.trim() || !newItem.points">Add Item</button>
+                    </div>
+                </div>
+
+                <div class="items-list">
+                    <template x-for="(item, index) in newGoalSet.items" :key="index">
+                        <div class="list-item">
+                            <div class="item-info">
+                                <span class="item-name" x-text="item.name"></span>
+                                <span class="item-meta">
+                                    <span x-text="item.points"></span> pts
+                                    <span x-show="item.repeatable" class="badge">repeatable</span>
+                                </span>
+                            </div>
+                            <button @click="newGoalSet.items.splice(index, 1)" class="btn btn-small btn-danger">Remove</button>
+                        </div>
+                    </template>
+                </div>
+
+                <div x-show="newGoalSet.items.length === 0" class="empty-state small">
+                    <p>Add at least one item to continue</p>
+                </div>
+
+                <div class="wizard-nav">
+                    <button @click="wizardStep = 1" class="btn btn-secondary">&larr; Back</button>
+                    <button @click="wizardStep = 3" class="btn btn-primary" :disabled="newGoalSet.items.length === 0">Next &rarr;</button>
+                </div>
+            </div>
+
+            <!-- Step 3: Rewards -->
+            <div x-show="wizardStep === 3" class="wizard-content">
+                <h3>Add rewards you can earn</h3>
+
+                <div class="add-item-form">
+                    <div class="form-row">
+                        <input type="text" x-model="newReward.name" placeholder="Reward name" class="flex-grow">
+                        <input type="number" x-model="newReward.cost" placeholder="Cost" min="1" class="points-input">
+                    </div>
+                    <div class="form-row justify-end">
+                        <button @click="addRewardToWizard()" class="btn btn-primary" :disabled="!newReward.name.trim() || !newReward.cost">Add Reward</button>
+                    </div>
+                </div>
+
+                <div class="items-list">
+                    <template x-for="(reward, index) in newGoalSet.rewards" :key="index">
+                        <div class="list-item">
+                            <div class="item-info">
+                                <span class="item-name" x-text="reward.name"></span>
+                                <span class="item-meta"><span x-text="reward.cost"></span> pts</span>
+                            </div>
+                            <button @click="newGoalSet.rewards.splice(index, 1)" class="btn btn-small btn-danger">Remove</button>
+                        </div>
+                    </template>
+                </div>
+
+                <div x-show="newGoalSet.rewards.length === 0" class="empty-state small">
+                    <p>Add at least one reward to continue</p>
+                </div>
+
+                <div class="wizard-nav">
+                    <button @click="wizardStep = 2" class="btn btn-secondary">&larr; Back</button>
+                    <button @click="wizardStep = 4" class="btn btn-primary" :disabled="newGoalSet.rewards.length === 0">Next &rarr;</button>
+                </div>
+            </div>
+
+            <!-- Step 4: Confirm -->
+            <div x-show="wizardStep === 4" class="wizard-content">
+                <h3>Review your goal set</h3>
+
+                <div class="review-section">
+                    <h4 x-text="newGoalSet.name"></h4>
+
+                    <div class="review-group">
+                        <h5>Items (<span x-text="newGoalSet.items.length"></span>)</h5>
+                        <ul>
+                            <template x-for="item in newGoalSet.items">
+                                <li>
+                                    <span x-text="item.name"></span> -
+                                    <span x-text="item.points"></span> pts
+                                    <span x-show="item.repeatable">(repeatable)</span>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+
+                    <div class="review-group">
+                        <h5>Rewards (<span x-text="newGoalSet.rewards.length"></span>)</h5>
+                        <ul>
+                            <template x-for="reward in newGoalSet.rewards">
+                                <li>
+                                    <span x-text="reward.name"></span> -
+                                    <span x-text="reward.cost"></span> pts
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="wizard-nav">
+                    <button @click="wizardStep = 3" class="btn btn-secondary">&larr; Back</button>
+                    <button @click="createGoalSet()" class="btn btn-primary" :disabled="saving">
+                        <span x-show="!saving">Create Goal Set</span>
+                        <span x-show="saving">Creating...</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Goal Set Detail Screen -->
+        <div x-show="currentScreen === 'detail'" class="screen">
+            <div class="screen-header">
+                <button @click="goHome()" class="btn btn-secondary">&larr; Back</button>
+                <h2 x-text="currentGoalSet?.name"></h2>
+                <button @click="currentScreen = 'edit'" class="btn btn-secondary">Edit</button>
+            </div>
+
+            <div class="points-banner">
+                <span class="points-label">Current Balance</span>
+                <span class="points-value large" x-text="currentGoalSet?.balance || 0"></span>
+                <span class="points-label">points</span>
+            </div>
+
+            <div class="action-buttons">
+                <button @click="currentScreen = 'accomplish'" class="btn btn-primary btn-large">Record Accomplishment</button>
+                <button @click="currentScreen = 'purchase'" class="btn btn-secondary btn-large">Purchase Reward</button>
+            </div>
+
+            <div class="detail-section">
+                <button @click="showHistory = !showHistory" class="btn btn-text">
+                    <span x-show="!showHistory">Show History</span>
+                    <span x-show="showHistory">Hide History</span>
+                </button>
+
+                <div x-show="showHistory" class="history-section">
+                    <h4>Recent Activity</h4>
+                    <div class="history-list">
+                        <template x-for="entry in combinedHistory" :key="entry.id">
+                            <div class="history-item" :class="entry.type">
+                                <span class="history-icon" x-text="entry.type === 'accomplishment' ? '+' : '-'"></span>
+                                <span class="history-name" x-text="entry.name"></span>
+                                <span class="history-points" :class="entry.type" x-text="(entry.type === 'accomplishment' ? '+' : '-') + entry.points"></span>
+                                <span class="history-date" x-text="formatDate(entry.created_at)"></span>
+                            </div>
+                        </template>
+                        <div x-show="combinedHistory.length === 0" class="empty-state small">
+                            <p>No activity yet</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Record Accomplishment Screen -->
+        <div x-show="currentScreen === 'accomplish'" class="screen">
+            <div class="screen-header">
+                <button @click="currentScreen = 'detail'" class="btn btn-secondary">&larr; Back</button>
+                <h2>Record Accomplishment</h2>
+                <div></div>
+            </div>
+
+            <div class="points-banner small">
+                <span class="points-value" x-text="currentGoalSet?.balance || 0"></span> points
+            </div>
+
+            <div class="items-list selectable">
+                <template x-for="item in availableItems" :key="item.id">
+                    <div class="list-item clickable" @click="recordAccomplishment(item)">
+                        <div class="item-info">
+                            <span class="item-name" x-text="item.name"></span>
+                            <span class="item-meta">
+                                <span x-show="item.repeatable" class="badge">repeatable</span>
+                            </span>
+                        </div>
+                        <span class="points-badge">+<span x-text="item.points"></span></span>
+                    </div>
+                </template>
+            </div>
+
+            <div x-show="availableItems.length === 0" class="empty-state">
+                <p>All one-time items have been completed!</p>
+                <p>Add more items or make them repeatable.</p>
+            </div>
+        </div>
+
+        <!-- Purchase Reward Screen -->
+        <div x-show="currentScreen === 'purchase'" class="screen">
+            <div class="screen-header">
+                <button @click="currentScreen = 'detail'" class="btn btn-secondary">&larr; Back</button>
+                <h2>Purchase Reward</h2>
+                <div></div>
+            </div>
+
+            <div class="points-banner small">
+                <span class="points-value" x-text="currentGoalSet?.balance || 0"></span> points available
+            </div>
+
+            <div class="items-list selectable">
+                <template x-for="reward in currentRewards" :key="reward.id">
+                    <div class="list-item clickable"
+                         :class="{ disabled: (currentGoalSet?.balance || 0) < reward.cost }"
+                         @click="purchaseReward(reward)">
+                        <div class="item-info">
+                            <span class="item-name" x-text="reward.name"></span>
+                        </div>
+                        <span class="points-badge cost">-<span x-text="reward.cost"></span></span>
+                    </div>
+                </template>
+            </div>
+
+            <div x-show="currentRewards.length === 0" class="empty-state">
+                <p>No rewards available.</p>
+                <p>Add some rewards to your goal set!</p>
+            </div>
+        </div>
+
+        <!-- Edit Goal Set Screen -->
+        <div x-show="currentScreen === 'edit'" class="screen">
+            <div class="screen-header">
+                <button @click="currentScreen = 'detail'" class="btn btn-secondary">&larr; Back</button>
+                <h2>Edit Goal Set</h2>
+                <div></div>
+            </div>
+
+            <div class="edit-section">
+                <div class="form-group">
+                    <label>Goal Set Name</label>
+                    <input type="text" x-model="editName" @change="updateGoalSetName()">
+                </div>
+            </div>
+
+            <div class="edit-section">
+                <h3>Items</h3>
+                <div class="add-item-form">
+                    <div class="form-row">
+                        <input type="text" x-model="newItem.name" placeholder="Item name" class="flex-grow">
+                        <input type="number" x-model="newItem.points" placeholder="Points" min="1" class="points-input">
+                    </div>
+                    <div class="form-row">
+                        <label class="checkbox-label">
+                            <input type="checkbox" x-model="newItem.repeatable">
+                            Repeatable
+                        </label>
+                        <button @click="addItem()" class="btn btn-primary" :disabled="!newItem.name.trim() || !newItem.points">Add Item</button>
+                    </div>
+                </div>
+                <div class="items-list">
+                    <template x-for="item in currentItems" :key="item.id">
+                        <div class="list-item">
+                            <div class="item-info">
+                                <span class="item-name" x-text="item.name"></span>
+                                <span class="item-meta">
+                                    <span x-text="item.points"></span> pts
+                                    <span x-show="item.repeatable" class="badge">repeatable</span>
+                                </span>
+                            </div>
+                            <button @click="deleteItem(item)" class="btn btn-small btn-danger">Delete</button>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div class="edit-section">
+                <h3>Rewards</h3>
+                <div class="add-item-form">
+                    <div class="form-row">
+                        <input type="text" x-model="newReward.name" placeholder="Reward name" class="flex-grow">
+                        <input type="number" x-model="newReward.cost" placeholder="Cost" min="1" class="points-input">
+                    </div>
+                    <div class="form-row justify-end">
+                        <button @click="addReward()" class="btn btn-primary" :disabled="!newReward.name.trim() || !newReward.cost">Add Reward</button>
+                    </div>
+                </div>
+                <div class="items-list">
+                    <template x-for="reward in currentRewards" :key="reward.id">
+                        <div class="list-item">
+                            <div class="item-info">
+                                <span class="item-name" x-text="reward.name"></span>
+                                <span class="item-meta"><span x-text="reward.cost"></span> pts</span>
+                            </div>
+                            <button @click="deleteReward(reward)" class="btn btn-small btn-danger">Delete</button>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div class="edit-section danger-zone">
+                <h3>Danger Zone</h3>
+                <button @click="deleteGoalSet()" class="btn btn-danger">Delete Goal Set</button>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Toast Notification -->
+    <div x-show="toast.show"
+         x-transition:enter="toast-enter"
+         x-transition:leave="toast-leave"
+         class="toast"
+         :class="toast.type"
+         x-text="toast.message">
+    </div>
+
+    <script src="js/supabase.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
