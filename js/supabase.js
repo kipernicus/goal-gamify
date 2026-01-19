@@ -10,7 +10,7 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_
 const db = {
     // Goal Sets
     async getGoalSets() {
-        const { data, error } = await supabaseClientClient
+        const { data, error } = await supabaseClient
             .from('goal_sets')
             .select('*')
             .order('created_at', { ascending: false });
